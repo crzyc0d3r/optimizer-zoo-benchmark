@@ -1,22 +1,26 @@
 # Optimizer Zoo Benchmark
 
-Twelve neural-network optimizers implemented from scratch in NumPy and run through one benchmark that reports the three numbers that actually decide whether an optimizer is worth switching to: **steps to a target loss**, **wall-clock per step**, and **optimizer-state memory**.
+Compare twelve NumPy implementations on **steps to a target loss**,
+**time per step** and **optimizer-state memory**.
 
-The point of the project is the tradeoff the table makes visible. An optimizer can reduce the number of training steps and still make the run slower, because every update has its own compute and memory cost. If a candidate reaches the target in 20% fewer steps but makes each step 30% slower, it takes about 4% *longer* overall (80 x 1.3 s = 104 s versus 100 x 1.0 s). The benchmark keeps data, model, initialisation and minibatch order identical for every optimizer, gives each one a learning-rate search, and prints both the step count and the time so you cannot be fooled by either number alone.
+Fewer steps can mean a longer run. Reducing the step count from 100 to 80
+while increasing the time per step from 1.0 to 1.3 seconds changes the total
+from 100 to 104 seconds. The benchmark holds the data, model, initialization
+and minibatch order fixed, then searches for a learning rate for each optimizer.
 
 ## The twelve optimizers
 
 | Family | Optimizer | What it stores | What it does to the gradient |
 |---|---|---|---|
 | Smoothing / adaptive steps | SGD+momentum | 1 buffer (velocity) | Running accumulation of gradients; persistent directions build up, inconsistent ones cancel |
-| | AdaGrad | 1 buffer (sum of g^2) | Per-parameter step sizes from an ever-growing sum, so steps shrink toward zero |
-| | RMSprop | 1 buffer (EMA of g^2) | Same scaling but old gradients fade |
+| | AdaGrad | 1 buffer (sum of $`g^2`$) | Per-parameter step sizes from an ever-growing sum, so steps shrink toward zero |
+| | RMSprop | 1 buffer (EMA of $`g^2`$) | Same scaling but old gradients fade |
 | | Adam | 2 buffers (m, v) | Momentum plus second-moment scaling, bias-corrected |
 | Regularization / memory / history | AdamW | 2 buffers | Adam with *decoupled* weight decay applied to the weights directly |
-| | Adafactor | row + column stats (n+m, not n x m) | Factored second moment for matrices; update clipping |
+| | Adafactor | row + column stats ($`n+m`$ entries for an $`n \times m`$ matrix) | Factored second moment for matrices; update clipping |
 | | Lion | 1 buffer (momentum) | Sign of a momentum/gradient blend: every coordinate moves by exactly `lr` |
-| | AdEMAMix | 3 buffers (fast m, slow m, v) | Adds a very slow EMA (beta3 ~ 0.9999) so old directions survive longer |
-| Matrix structure / curvature | Shampoo | momentum + L (n x n) + R (m x m) + inverse roots | Preconditions a matrix gradient from both sides: `L^-1/4 G R^-1/4` |
+| | AdEMAMix | 3 buffers (fast m, slow m, v) | Adds a very slow EMA ($`\beta_3 \approx 0.9999`$) so old directions survive longer |
+| Matrix structure / curvature | Shampoo | momentum + $`L`$ ($`n \times n`$) + $`R`$ ($`m \times m`$) + inverse roots | Preconditions a matrix gradient from both sides: $`L^{-1/4} G R^{-1/4}`$ |
 | | SOAP | Shampoo stats + eigenbases + Adam moments | Rotates the gradient into Shampoo's eigenbasis, runs Adam there, rotates back |
 | | Muon | 1 buffer (momentum) | Orthogonalises hidden-matrix momentum with Newton-Schulz iterations; vectors, embeddings and the output layer stay on AdamW |
 | | Sophia | 2 buffers (m, diagonal Hessian h) | Divides momentum by a periodically refreshed Gauss-Newton-Bartlett curvature estimate, then clips elementwise |
@@ -24,7 +28,7 @@ The point of the project is the tradeoff the table makes visible. An optimizer c
 ## Run
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 python -m optimizer_zoo bench              # the main table (about 10 s on a laptop CPU)
 python -m optimizer_zoo bench --only AdamW,Lion,Muon --max-steps 400 --json
 python -m optimizer_zoo memory --params 1e9 # analytic state memory at 1B parameters
@@ -57,17 +61,7 @@ The `memory` command does the same accounting analytically at scale: at 1B param
 
 ## How it works
 
-```mermaid
-flowchart LR
-    D[make_dataset<br/>random teacher MLP] --> R
-    M[MLP<br/>manual backprop] --> R
-    O[12 optimizers<br/>common step interface] --> R
-    R[run_one<br/>fixed init + batch order] --> S[lr_search<br/>per-optimizer log grid]
-    S --> T[RunResult<br/>steps, ms/step, state bytes]
-    T --> F[format_table]
-    M -. sampled-label grads .-> SO[Sophia Hessian estimate]
-    SO --> O
-```
+![Optimizer Zoo Benchmark · Architecture and data flow](docs/architecture.svg)
 
 Every optimizer implements `step(params, grads, aux)` and updates the parameter dict in place. `aux` carries the one thing a plain gradient cannot provide: a closure that returns gradients against labels sampled from the model's own softmax, which Sophia uses for its Gauss-Newton-Bartlett diagonal Hessian estimate. Optimizer state lives in per-parameter dicts of NumPy arrays, so `state_bytes()` is an exact measurement rather than an estimate.
 
